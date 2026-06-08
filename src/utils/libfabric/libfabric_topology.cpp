@@ -103,17 +103,38 @@ nixlLibfabricTopology::discoverTopology() {
             }
         }
     } else {
-        // For TCP/sockets devices, bypass complex topology discovery
+        // For non-EFA devices, bypass complex topology discovery. CXI still
+        // needs accelerator detection so the libfabric backend can select the
+        // correct HMEM runtime for GPU buffer registration.
         NIXL_INFO << "Using simplified topology for " << provider_name
                   << " devices (no topology mapping needed)";
 
-        // Set basic values without hwloc discovery
-        num_nvidia_accel = 0; // TCP doesn't need accelerator topology
-        num_aws_accel = 0; // TCP doesn't need accelerator topology
+        // Set basic values without hwloc discovery.
+        num_nvidia_accel = 0;
+        num_aws_accel = 0;
         num_numa_nodes = 1; // Simple fallback
 
-        // For TCP/sockets devices, no accelerator-mapping required.
-        NIXL_INFO << "TCP devices available globally - no accelerator-specific mapping required";
+        if (provider_name == "cxi") {
+#ifdef HAVE_CUDA
+            int cuda_device_count = 0;
+            cudaError_t cuda_status = cudaGetDeviceCount(&cuda_device_count);
+            if (cuda_status == cudaSuccess && cuda_device_count > 0) {
+                num_nvidia_accel = cuda_device_count;
+                NIXL_INFO << "CXI provider detected " << num_nvidia_accel
+                          << " NVIDIA GPU(s) for HMEM runtime selection";
+            } else {
+                NIXL_INFO << "CXI provider found no CUDA devices for HMEM runtime selection: "
+                          << cudaGetErrorString(cuda_status);
+            }
+#else
+            NIXL_INFO << "CXI provider built without CUDA support; GPU HMEM disabled";
+#endif
+        }
+
+        // Non-EFA devices are available globally in this simplified topology,
+        // so no accelerator-to-NIC mapping is required.
+        NIXL_INFO << provider_name
+                  << " devices available globally - no accelerator-specific mapping required";
     }
     topology_discovered = true;
     NIXL_TRACE << "Topology discovery completed successfully";
